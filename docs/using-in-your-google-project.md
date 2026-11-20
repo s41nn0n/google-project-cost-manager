@@ -91,6 +91,46 @@ drop them from the review, or move them between organizations as a discovery fix
 
 Require complete fresh discovery and checked plans before any write. Initially create the dry-run control plane and initialize each account's budgets as administrator, then regenerate/review inventory. Automatic deployment must reject budget creates and notification-rule changes before any apply. Apply approved existing-budget updates in each account, then publish the combined policy secret only after every account succeeds. Runtime IAM onboarding is a separate explicit operator plan. Imports require a separate plan with at least one import and zero remote changes. After merge, re-plan the exact commit against current state and apply that checked saved plan using the corresponding scoped identity.
 
+### Policy secret version retention
+
+The example deployment includes a daily retention job and the
+`scripts/prune-policy-versions` command. It keeps versions created in the last
+seven days, the latest version, versions referenced by a Secret Manager alias,
+and the bootstrap version recorded in Terraform state. The bootstrap exception
+may retain one additional older version. Enabled and disabled versions older
+than the cutoff are eligible for destruction; this is irreversible. The command
+does not read or print secret values.
+
+The example is a scaffold: copy the command and adapt the job to the private
+deployment workflow and its control-plane state. Publish the updated
+`bootstrap_policy_version` output into that state before enabling the job; an
+empty string means the module does not manage a bootstrap version. If another
+state or consumer manages or pins versions by number, explicitly protect those
+versions with additional `--protected-version` arguments. Coordinate other
+publishers and alias changes with cleanup; the example workflow serializes only
+its own publishing and retention runs. Review the preview before enabling the
+scheduled job:
+
+```sh
+bootstrap_version=$(terraform output -json bootstrap_policy_version | jq -er 'if type == "string" then . else error("invalid bootstrap version") end')
+python3 ../scripts/prune-policy-versions --project "$CONTROL_PROJECT_ID" \
+  --secret "$POLICY_SECRET_ID" --protected-version "$bootstrap_version"
+```
+
+The command previews by default; `--apply` destroys the listed versions. Configure
+the workflow's `GCP_POLICY_RETENTION_SERVICE_ACCOUNT` as a dedicated identity,
+separate from the Terraform apply identity. Bind only the existing restricted
+GitHub workflow principal to it, and grant read-only access to the control-plane
+Terraform state object needed to read `bootstrap_policy_version`. On the policy
+secret, grant only `secretmanager.secrets.get`, `secretmanager.versions.list`, and
+`secretmanager.versions.destroy` (for example, with a custom role bound to that
+secret). Do not grant secret payload access. Ensure the scheduled GitHub actor and
+production environment satisfy the existing WIF and approval rules.
+The script stops if the latest version is not enabled, metadata is invalid, a
+candidate has no etag, or a version changes during destruction. If a secret has
+a destruction delay configured, Google schedules destruction and storage charges
+continue until the version is actually destroyed. Monitor scheduled job failures.
+
 Prefer independent approval/branch protection where available. A single-operator exception must be explicitly accepted and documented privately, monitored for access changes, and revisited before adding writers. Use default read workflow tokens, an isolated publisher with generated-only writes and no cloud identity, and a fail-closed access preflight.
 
 Initial policy is globally disabled/dry-run. Mutable readiness counters are deprecated and ignored. [Live readiness](reconciliation.md) requires seven actual consecutive successful days, fresh verified inventory, a recent observed disposable cycle, and an explicit independent persistent operator switch. Mandatory alert channels must reach a tested real recipient before production.

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Preview or destroy old versions of one policy secret, without reading payloads."""
+
+import argparse
+import datetime as dt
+import json
+import re
+import subprocess
+import sys
+
+
+def gcloud_json(*args):
+    result = subprocess.run(
+        ["gcloud", *args, "--format=json", "--quiet"],
+        check=True, text=True, stdout=subprocess.PIPE,
+    )
+    return json.loads(result.stdout)
+
+
+def version_number(name, secret):
+    match = re.fullmatch(r"projects/[^/]+/secrets/([^/]+)/versions/([1-9][0-9]*)", name)
+    if not match or match.group(1) != secret:
+        raise ValueError(f"unexpected version resource: {name!r}")
+    return int(match.group(2))
+
+
+def secret_aliases(secret, project):
+    metadata = gcloud_json("secrets", "describe", secret, "--project", project)
+    if not isinstance(metadata, dict) or not re.fullmatch(
+        rf"projects/[^/]+/secrets/{re.escape(secret)}", metadata.get("name", "")
+    ):
+        raise ValueError("unexpected secret metadata")
+    aliases = metadata.get("versionAliases", {})
+    if not isinstance(aliases, dict):
+        raise ValueError("invalid secret version aliases")
+    protected = set()
+    for version in aliases.values():
+        if not re.fullmatch(r"[1-9][0-9]*", str(version)):
+            raise ValueError("invalid secret version alias")
+        protected.add(int(version))
+    return protected
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--secret", required=True, help="Secret ID or project-qualified resource name")
+    parser.add_argument("--protected-version", action="append", required=True,
+                        help="Terraform-managed version resource name; pass an empty string if none")
+    parser.add_argument("--apply", action="store_true", help="destroy listed versions")
+    args = parser.parse_args()
+    if "/" in args.secret:
+        match = re.fullmatch(r"projects/([^/]+)/secrets/([A-Za-z0-9_-]+)", args.secret)
+        if not match or match.group(1) != args.project:
+            parser.error("secret resource project must match --project")
+        args.secret = match.group(2)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.secret):
+        parser.error("invalid secret ID")
+
+    protected = {version_number(name, args.secret) for name in args.protected_version if name}
+    protected.update(secret_aliases(args.secret, args.project))
+    versions = gcloud_json("secrets", "versions", "list", args.secret, "--project", args.project)
+    if not isinstance(versions, list) or not versions:
+        raise ValueError("secret has no versions")
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)
+    parsed = []
+    for version in versions:
+        number = version_number(version["name"], args.secret)
+        state = version["state"]
+        if state not in ("ENABLED", "DISABLED", "DESTROYED"):
+            raise ValueError(f"unknown state for version {number}: {state}")
+        created = dt.datetime.fromisoformat(version["createTime"].replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            raise ValueError(f"version {number} has no creation timezone")
+        parsed.append((number, state, created, version))
+    if len({item[0] for item in parsed}) != len(parsed):
+        raise ValueError("duplicate version numbers")
+    latest = max(parsed, key=lambda item: item[0])
+    if latest[1] != "ENABLED":
+        raise ValueError("latest policy version is not enabled; investigate before cleanup")
+    protected.add(latest[0])
+    candidates = [item for item in sorted(parsed) if item[1] in ("ENABLED", "DISABLED")
+                  and item[2] < cutoff and item[0] not in protected
+                  and not item[3].get("scheduledDestroyTime")]
+    if args.apply and any(not item[3].get("etag") for item in candidates):
+        raise ValueError("a candidate is missing its etag; refusing to destroy versions")
+    for number, state, created, version in candidates:
+        print(f"{'Destroying' if args.apply else 'Would destroy'} version {number} "
+              f"({state}, created {created.isoformat()})", flush=True)
+        if args.apply:
+            if number in secret_aliases(args.secret, args.project):
+                raise ValueError(f"version {number} now has an alias; stopping cleanup")
+            subprocess.run(["gcloud", "secrets", "versions", "destroy", str(number),
+                            "--secret", args.secret, "--project", args.project,
+                            "--etag", version["etag"], "--quiet"], check=True)
+    print(f"{'Processed' if args.apply else 'Found'} {len(candidates)} old version(s).")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+        print(f"policy version cleanup failed: {exc}", file=sys.stderr)
+        sys.exit(1)

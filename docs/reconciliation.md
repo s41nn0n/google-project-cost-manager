@@ -52,17 +52,29 @@ records real results per project, including pending entries. An attributed
 pending-project failure does not poison an unrelated project's successful day;
 unattributed, incomplete, inaccessible, or stale observations fail closed.
 
-Before promotion, obtain seven consecutive real successful days and an explicitly
-approved observed toggle test for the new project's current terms. Then review
-its `projectEnforcementModes` change to `live`; publication verifies live entries,
-and every unlink rechecks only the targeted project's evidence plus the global
-operator stop. Draft entries cannot bypass or override either global stop.
+For an unqualified per-project rollout, obtain seven consecutive real successful
+days for each project's scope and record the explicitly approved disposable-project
+toggle evidence against the target policy before promotion. Then review its
+`projectEnforcementModes` change to `live`;
+publication verifies live entries, and every unlink rechecks the targeted project's
+evidence plus the global operator stop. Draft entries cannot bypass or override
+either global stop.
+
+For a system with an explicit release qualification, a newly onboarded project does
+not repeat the seven-day wait or disposable toggle test. Keep it in dry-run through
+budget/IAM onboarding, then promote it after a successful current reconciliation;
+qualified readiness requires that project's successful reconciliation within 36
+hours, fresh inventory, and the independent operator switch. See the
+[qualified onboarding steps](qualified-project-onboarding.md).
 
 This is an opt-in release upgrade, not an automatic migration of historical
-evidence. New code collects scoped observations and observed toggle evidence
-alongside the legacy gate, allowing a same-release transition once those records
-qualify. Never copy legacy dates, invent counters, or retain an old release ID
-for a new image. Release/image changes still require their own acceptance;
+evidence. Without a system qualification, new code collects scoped observations
+and observed toggle evidence alongside the legacy gate; each live project's scoped
+records must satisfy the seven-day gate. The explicit qualification workflow lets
+an already validated system retain its genuine initial evidence and use current
+project observations for subsequent onboarding. Never copy legacy dates, invent
+counters, or retain an old release ID for a new image. Release/image changes still
+require their own acceptance;
 stage that rollout before changing the running receiver's policy. Until then,
 keep the current live receiver and reviewed policy unchanged. Publish a tested
 immutable release/image and align private module/scanner/image pins before using
