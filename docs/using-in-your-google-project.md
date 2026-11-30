@@ -93,12 +93,13 @@ Require complete fresh discovery and checked plans before any write. Initially c
 
 ### Policy secret version retention
 
-The example deployment includes a daily retention job and the
-`scripts/prune-policy-versions` command. It keeps versions created in the last
-seven days, the latest version, versions referenced by a Secret Manager alias,
-and the bootstrap version recorded in Terraform state. The bootstrap exception
-may retain one additional older version. Enabled and disabled versions older
-than the cutoff are eligible for destruction; this is irreversible. The command
+The example deployment runs `scripts/prune-policy-versions` after each
+successful policy publish and daily as a cleanup pass. It keeps the five newest
+enabled or disabled versions, versions referenced by a Secret Manager alias,
+and the bootstrap version recorded in Terraform state. The bootstrap version
+and old alias targets may raise the total above five. Other older versions are
+eligible for immediate destruction; this is irreversible. The five-version
+window keeps the current version plus four recent rollback choices. The command
 does not read or print secret values.
 
 The example is a scaffold: copy the command and adapt the job to the private
@@ -113,7 +114,8 @@ the preview before enabling the scheduled job:
 
 ```sh
 python3 ../scripts/prune-policy-versions --project "$CONTROL_PROJECT_ID" \
-  --secret "$POLICY_SECRET_ID" --protected-version "${GCP_BOOTSTRAP_POLICY_VERSION:-}"
+  --secret "$POLICY_SECRET_ID" --protected-version "${GCP_BOOTSTRAP_POLICY_VERSION:-}" \
+  --keep-recent 5
 ```
 
 The command previews by default; `--apply` destroys the listed versions. Configure

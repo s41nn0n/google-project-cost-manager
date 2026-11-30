@@ -76,6 +76,18 @@ jobs:
         run: |
           terraform output -raw generated_enforcement_policy_yaml > /tmp/enforcement-policy.yaml
           gcloud secrets versions add "$POLICY_SECRET_ID" --project="$CONTROL_PROJECT_ID" --data-file=/tmp/enforcement-policy.yaml
+      - name: Authenticate with the policy retention identity
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_POLICY_RETENTION_SERVICE_ACCOUNT }}
+      - name: Keep five recent policy versions and prune older versions
+        env:
+          POLICY_SECRET_ID: ${{ vars.GCP_POLICY_SECRET_ID }}
+          CONTROL_PROJECT_ID: ${{ vars.GCP_CONTROL_PROJECT_ID }}
+          BOOTSTRAP_POLICY_VERSION: ${{ vars.GCP_BOOTSTRAP_POLICY_VERSION }}
+        run: |
+          python3 scripts/prune-policy-versions --project "$CONTROL_PROJECT_ID" --secret "$POLICY_SECRET_ID" --protected-version "$BOOTSTRAP_POLICY_VERSION" --keep-recent 5 --apply
 
   policy-retention:
     if: github.event_name == 'schedule'
@@ -87,10 +99,10 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_POLICY_RETENTION_SERVICE_ACCOUNT }}
-      - name: Remove policy versions older than seven days
+      - name: Keep five recent policy versions and prune older versions
         env:
           POLICY_SECRET_ID: ${{ vars.GCP_POLICY_SECRET_ID }}
           CONTROL_PROJECT_ID: ${{ vars.GCP_CONTROL_PROJECT_ID }}
           BOOTSTRAP_POLICY_VERSION: ${{ vars.GCP_BOOTSTRAP_POLICY_VERSION }}
         run: |
-          python3 scripts/prune-policy-versions --project "$CONTROL_PROJECT_ID" --secret "$POLICY_SECRET_ID" --protected-version "$BOOTSTRAP_POLICY_VERSION" --apply
+          python3 scripts/prune-policy-versions --project "$CONTROL_PROJECT_ID" --secret "$POLICY_SECRET_ID" --protected-version "$BOOTSTRAP_POLICY_VERSION" --keep-recent 5 --apply

@@ -2,7 +2,6 @@
 """Preview or destroy old versions of one policy secret, without reading payloads."""
 
 import argparse
-import datetime as dt
 import json
 import re
 import subprocess
@@ -47,8 +46,12 @@ def main():
     parser.add_argument("--secret", required=True, help="Secret ID or project-qualified resource name")
     parser.add_argument("--protected-version", action="append", required=True,
                         help="Terraform-managed version resource name; pass an empty string if none")
+    parser.add_argument("--keep-recent", type=int, default=5,
+                        help="number of newest enabled/disabled versions to retain (default: 5)")
     parser.add_argument("--apply", action="store_true", help="destroy listed versions")
     args = parser.parse_args()
+    if args.keep_recent < 1:
+        parser.error("--keep-recent must be at least 1")
     if "/" in args.secret:
         match = re.fullmatch(r"projects/([^/]+)/secrets/([A-Za-z0-9_-]+)", args.secret)
         if not match or match.group(1) != args.project:
@@ -62,38 +65,40 @@ def main():
     versions = gcloud_json("secrets", "versions", "list", args.secret, "--project", args.project)
     if not isinstance(versions, list) or not versions:
         raise ValueError("secret has no versions")
-    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)
     parsed = []
     for version in versions:
         number = version_number(version["name"], args.secret)
         state = version["state"]
         if state not in ("ENABLED", "DISABLED", "DESTROYED"):
             raise ValueError(f"unknown state for version {number}: {state}")
-        created = dt.datetime.fromisoformat(version["createTime"].replace("Z", "+00:00"))
-        if created.tzinfo is None:
-            raise ValueError(f"version {number} has no creation timezone")
-        parsed.append((number, state, created, version))
+        parsed.append((number, state, version))
     if len({item[0] for item in parsed}) != len(parsed):
         raise ValueError("duplicate version numbers")
     latest = max(parsed, key=lambda item: item[0])
     if latest[1] != "ENABLED":
         raise ValueError("latest policy version is not enabled; investigate before cleanup")
     protected.add(latest[0])
+    active = [item for item in sorted(parsed) if item[1] in ("ENABLED", "DISABLED")]
+    protected.update(item[0] for item in active[-args.keep_recent:])
     candidates = [item for item in sorted(parsed) if item[1] in ("ENABLED", "DISABLED")
-                  and item[2] < cutoff and item[0] not in protected
-                  and not item[3].get("scheduledDestroyTime")]
-    if args.apply and any(not item[3].get("etag") for item in candidates):
+                  and item[0] not in protected
+                  and not item[2].get("scheduledDestroyTime")]
+    if args.apply and any(not item[2].get("etag") for item in candidates):
         raise ValueError("a candidate is missing its etag; refusing to destroy versions")
-    for number, state, created, version in candidates:
+    for number, state, version in candidates:
         print(f"{'Destroying' if args.apply else 'Would destroy'} version {number} "
-              f"({state}, created {created.isoformat()})", flush=True)
+              f"({state})", flush=True)
         if args.apply:
             if number in secret_aliases(args.secret, args.project):
                 raise ValueError(f"version {number} now has an alias; stopping cleanup")
             subprocess.run(["gcloud", "secrets", "versions", "destroy", str(number),
                             "--secret", args.secret, "--project", args.project,
                             "--etag", version["etag"], "--quiet"], check=True)
-    print(f"{'Processed' if args.apply else 'Found'} {len(candidates)} old version(s).")
+    candidate_numbers = {item[0] for item in candidates}
+    kept = sum(item[1] in ("ENABLED", "DISABLED") and item[0] not in candidate_numbers
+               for item in parsed)
+    print(f"Retaining {kept} active version(s); {'processed' if args.apply else 'found'} "
+          f"{len(candidates)} version(s) outside the retention set.")
 
 
 if __name__ == "__main__":
