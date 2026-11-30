@@ -27,6 +27,12 @@ variable "existing_policy_secret_id" {
   default = null
 }
 
+variable "policy_retention_service_account_email" {
+  type        = string
+  default     = null
+  description = "Dedicated bootstrap identity permitted to inspect and prune versions of this policy secret."
+}
+
 variable "admin_invoker_members" {
   type    = set(string)
   default = []

@@ -4,12 +4,13 @@ provider "google" {
 }
 
 module "control_plane" {
-  source                    = "./modules/control-plane"
-  control_project_id        = var.control_project_id
-  region                    = var.region
-  image_digest              = var.image_digest
-  existing_policy_secret_id = var.existing_policy_secret_id
-  notification_channels     = var.notification_channels
+  source                                 = "./modules/control-plane"
+  control_project_id                     = var.control_project_id
+  region                                 = var.region
+  image_digest                           = var.image_digest
+  existing_policy_secret_id              = var.existing_policy_secret_id
+  policy_retention_service_account_email = var.policy_retention_service_account_email
+  notification_channels                  = var.notification_channels
 }
 
 module "billing_account" {

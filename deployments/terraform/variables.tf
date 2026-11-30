@@ -19,6 +19,11 @@ variable "existing_policy_secret_id" {
   type    = string
   default = null
 }
+variable "policy_retention_service_account_email" {
+  type        = string
+  default     = null
+  description = "Email from bootstrap output policy_retention_service_account; enables least-privilege policy retention access."
+}
 variable "enforcement_mode" {
   type    = string
   default = "dry_run"

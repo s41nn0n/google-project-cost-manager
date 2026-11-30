@@ -102,30 +102,31 @@ than the cutoff are eligible for destruction; this is irreversible. The command
 does not read or print secret values.
 
 The example is a scaffold: copy the command and adapt the job to the private
-deployment workflow and its control-plane state. Publish the updated
-`bootstrap_policy_version` output into that state before enabling the job; an
-empty string means the module does not manage a bootstrap version. If another
-state or consumer manages or pins versions by number, explicitly protect those
-versions with additional `--protected-version` arguments. Coordinate other
-publishers and alias changes with cleanup; the example workflow serializes only
-its own publishing and retention runs. Review the preview before enabling the
-scheduled job:
+deployment workflow. Copy the `bootstrap_policy_version` output into the GitHub
+repository variable `GCP_BOOTSTRAP_POLICY_VERSION`; an empty value means the
+module does not manage a bootstrap version. The scheduled identity does not need
+Terraform state access. If another state or consumer manages or pins versions by
+number, explicitly protect those versions with additional `--protected-version`
+arguments. Coordinate other publishers and alias changes with cleanup; the
+example workflow serializes only its own publishing and retention runs. Review
+the preview before enabling the scheduled job:
 
 ```sh
-bootstrap_version=$(terraform output -json bootstrap_policy_version | jq -er 'if type == "string" then . else error("invalid bootstrap version") end')
 python3 ../scripts/prune-policy-versions --project "$CONTROL_PROJECT_ID" \
-  --secret "$POLICY_SECRET_ID" --protected-version "$bootstrap_version"
+  --secret "$POLICY_SECRET_ID" --protected-version "${GCP_BOOTSTRAP_POLICY_VERSION:-}"
 ```
 
 The command previews by default; `--apply` destroys the listed versions. Configure
-the workflow's `GCP_POLICY_RETENTION_SERVICE_ACCOUNT` as a dedicated identity,
-separate from the Terraform apply identity. Bind only the existing restricted
-GitHub workflow principal to it, and grant read-only access to the control-plane
-Terraform state object needed to read `bootstrap_policy_version`. On the policy
-secret, grant only `secretmanager.secrets.get`, `secretmanager.versions.list`, and
-`secretmanager.versions.destroy` (for example, with a custom role bound to that
-secret). Do not grant secret payload access. Ensure the scheduled GitHub actor and
-production environment satisfy the existing WIF and approval rules.
+the workflow's `GCP_POLICY_RETENTION_SERVICE_ACCOUNT` from the bootstrap module's
+`policy_retention_service_account` output. Bootstrap binds this dedicated account
+to the existing restricted main-branch workflow identity. Set the control-plane
+Terraform input `policy_retention_service_account_email` to that same output; the
+module then grants it a custom role on the policy secret containing only
+`secretmanager.secrets.get`, `secretmanager.versions.list`, and
+`secretmanager.versions.destroy`. This role cannot access secret payloads. Set
+`GCP_BOOTSTRAP_POLICY_VERSION` from the control-plane output and update it if that
+bootstrap version changes. Ensure the scheduled GitHub actor and production
+environment satisfy the existing WIF and approval rules.
 The script stops if the latest version is not enabled, metadata is invalid, a
 candidate has no etag, or a version changes during destruction. If a secret has
 a destruction delay configured, Google schedules destruction and storage charges

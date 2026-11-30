@@ -31,6 +31,25 @@ resource "google_service_account" "apply" {
   display_name = "Billing Guard reviewed Terraform apply"
 }
 
+resource "google_service_account" "policy_retention" {
+  project      = var.control_project_id
+  account_id   = "billing-guard-policy-retention"
+  display_name = "Billing Guard policy version retention"
+}
+
+resource "google_project_iam_custom_role" "policy_retention" {
+  project     = var.control_project_id
+  role_id     = "billingGuardPolicyVersionRetainer"
+  title       = "Billing Guard policy version retainer"
+  description = "Read policy secret metadata and destroy eligible old versions; cannot access secret payloads."
+  permissions = [
+    "secretmanager.secrets.get",
+    "secretmanager.versions.destroy",
+    "secretmanager.versions.list",
+  ]
+  stage = "GA"
+}
+
 resource "google_storage_bucket_iam_member" "state_plan" {
   bucket = google_storage_bucket.state.name
   role   = "roles/storage.objectViewer"
@@ -74,6 +93,12 @@ resource "google_service_account_iam_member" "github_plan" {
 
 resource "google_service_account_iam_member" "github_control" {
   service_account_id = google_service_account.control.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = local.github_apply_principal
+}
+
+resource "google_service_account_iam_member" "github_policy_retention" {
+  service_account_id = google_service_account.policy_retention.name
   role               = "roles/iam.workloadIdentityUser"
   member             = local.github_apply_principal
 }

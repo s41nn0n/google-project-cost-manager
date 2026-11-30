@@ -83,6 +83,18 @@ resource "google_secret_manager_secret_iam_member" "runtime_policy" {
   depends_on = [google_service_account.runtime, google_secret_manager_secret.policy]
 }
 
+resource "google_secret_manager_secret_iam_member" "policy_retention" {
+  count     = var.policy_retention_service_account_email == null ? 0 : 1
+  project   = var.control_project_id
+  secret_id = local.policy_secret_id
+  role      = "projects/${var.control_project_id}/roles/billingGuardPolicyVersionRetainer"
+  member    = "serviceAccount:${var.policy_retention_service_account_email}"
+  depends_on = [
+    google_project_service.required,
+    google_secret_manager_secret.policy,
+  ]
+}
+
 resource "google_pubsub_topic" "billing_alerts" {
   project    = var.control_project_id
   name       = "billing-budget-alerts"
